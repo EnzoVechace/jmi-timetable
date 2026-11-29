@@ -38,7 +38,7 @@ public class Net {
     /** 登录页里拿到的 Cookie 快照。个别机型上 CookieManager 读不到时用它兜底。 */
     public static String EXTRA_COOKIE = "";
 
-    /** 把 CookieManager 里的 cookie 和兜底快照合并（同名以 CookieManager 为准）。 */
+    /** 把 CookieManager 里的 cookie 和兜底快照合并（同名以 CookieManager 为准，重复名只留最后一个）。 */
     private static String cookieFor(String url) {
         String fromCm = "";
         try {
@@ -47,12 +47,27 @@ public class Net {
         } catch (Throwable ignored) {
         }
         String extra = EXTRA_COOKIE == null ? "" : EXTRA_COOKIE.trim();
-        if (extra.length() == 0) return fromCm;
-        if (fromCm.length() == 0) return extra;
+        if (extra.length() == 0) return dedup(fromCm);
+        if (fromCm.length() == 0) return dedup(extra);
 
         java.util.LinkedHashMap<String, String> m = new java.util.LinkedHashMap<String, String>();
-        addPairs(m, fromCm);
-        addPairs(m, extra);
+        addPairs(m, fromCm, true);
+        java.util.LinkedHashMap<String, String> ex = new java.util.LinkedHashMap<String, String>();
+        addPairs(ex, extra, true);
+        for (java.util.Map.Entry<String, String> e : ex.entrySet()) {
+            if (!m.containsKey(e.getKey())) m.put(e.getKey(), e.getValue());
+        }
+        return join(m);
+    }
+
+    /** 同一个域名下同名 cookie 可能出现在多个 path（如 bzb_jsxsd），拼进请求头前必须去重 */
+    private static String dedup(String header) {
+        java.util.LinkedHashMap<String, String> m = new java.util.LinkedHashMap<String, String>();
+        addPairs(m, header, true);
+        return join(m);
+    }
+
+    private static String join(java.util.LinkedHashMap<String, String> m) {
         StringBuilder sb = new StringBuilder();
         for (java.util.Map.Entry<String, String> e : m.entrySet()) {
             if (sb.length() > 0) sb.append("; ");
@@ -61,7 +76,25 @@ public class Net {
         return sb.toString();
     }
 
-    private static void addPairs(java.util.Map<String, String> into, String header) {
+    /** 一次性把几个关键路径下的 cookie 拼起来（登录后存快照用，/jsxsd 下的 session 不会丢） */
+    public static String allCookies() {
+        String[] urls = {BASE, BASE + "/", BASE + "/jsxsd/", Net.BASE + "/jsxsd/framework/xsMain.jspx",
+                BASE + "/jsxsd/xskb/xskb_list.do"};
+        StringBuilder sb = new StringBuilder();
+        for (String u : urls) {
+            try {
+                String c = CookieManager.getInstance().getCookie(u);
+                if (c == null || c.length() == 0) continue;
+                if (sb.length() > 0) sb.append("; ");
+                sb.append(c);
+            } catch (Throwable ignored) {
+            }
+        }
+        return dedup(sb.toString());
+    }
+
+    private static void addPairs(java.util.Map<String, String> into, String header, boolean lastWins) {
+        if (header == null) return;
         for (String part : header.split(";")) {
             String p = part.trim();
             int eq = p.indexOf('=');
@@ -69,7 +102,7 @@ public class Net {
             String name = p.substring(0, eq).trim();
             String val = p.substring(eq + 1).trim();
             if (name.length() == 0) continue;
-            if (!into.containsKey(name)) into.put(name, val);
+            if (lastWins || !into.containsKey(name)) into.put(name, val);
         }
     }
 

@@ -154,8 +154,9 @@
     if (o.type === 'sync') {
       setSyncing(false);
       if (o.needLogin) {
-        toast((S.settings && S.settings.loggedOnce) ? '登录已失效，请重新登录' : '请先登录教务系统（只需一次）');
-        nativeCall('login');
+        // 先把原因说清楚（比如教务系统原话），再拉起登录页
+        toast(o.message || ((S.settings && S.settings.loggedOnce) ? '登录已失效，请重新登录' : '请先登录教务系统（只需一次）'));
+        setTimeout(function () { nativeCall('login'); }, 900);
         return;
       }
       if (!o.ok) { toast(o.message || '同步失败'); return; }

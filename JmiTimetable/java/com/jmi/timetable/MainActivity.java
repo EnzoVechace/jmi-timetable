@@ -290,7 +290,7 @@ public class MainActivity extends Activity {
         public void copyDebug() {
             StringBuilder sb = new StringBuilder();
             try {
-                sb.append("校园课表 v1.5 诊断\n");
+                sb.append("海事课表 v").append(versionName()).append(" 诊断\n");
                 sb.append("账号：").append(store.account().length() == 0 ? "(空)" : store.account()).append('\n');
                 sb.append("保存过密码：").append(store.hasPassword() ? "是" : "否").append('\n');
                 sb.append("登录过：").append(store.loggedOnce() ? "是" : "否").append('\n');
@@ -310,7 +310,7 @@ public class MainActivity extends Activity {
 
                 sb.append("会话探测：").append(ZfClient.probeText()).append('\n');
                 sb.append("UA：").append(Net.UA).append('\n');
-                sb.append("版本：1.5 / targetSdk 34");
+                sb.append("版本：").append(versionName()).append(" / targetSdk 34");
             } catch (Throwable t) {
                 sb.append("\n诊断出错：").append(t.getClass().getSimpleName());
             }
@@ -342,6 +342,15 @@ public class MainActivity extends Activity {
                 sb.append(name);
             }
             return sb.length() == 0 ? "(空)" : sb.toString();
+        }
+
+        /** 真实安装版本，诊断里别再写死数字 */
+        private String versionName() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Throwable t) {
+                return "?";
+            }
         }
 
         @JavascriptInterface

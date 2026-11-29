@@ -95,6 +95,27 @@ public class SyncEngine {
                 out.put("message", "教务系统返回异常（HTTP " + resp.code + "）");
                 return out;
             }
+            if (resp.body == null || resp.body.length() == 0) {
+                out.put("ok", false);
+                out.put("error", "EMPTY");
+                out.put("message", "教务系统返回了空页面（HTTP 200），多半是网关抽风，稍后再同步一次");
+                return out;
+            }
+            // 会话失效时，教务系统会直接吐一段 JSON 而不是登录页
+            if (resp.body.length() < 1000) {
+                out.put("ok", false);
+                out.put("needLogin", true);
+                out.put("short", true);
+                Notifier.notifyNeedLogin(ctx);
+                if (ZfClient.bodySaysRelogin(resp.body)) {
+                    out.put("message", "教务系统说「" + ZfClient.snippet(resp.body, 60)
+                            + "」——会话已过期，请补一次验证码重新登录");
+                } else {
+                    out.put("message", "教务系统返回了异常短响应（" + resp.body.length()
+                            + " 字符）：" + ZfClient.snippet(resp.body, 60));
+                }
+                return out;
+            }
             if (ZfClient.looksLikeLoginPage(resp.body)) {
                 out.put("ok", false);
                 out.put("needLogin", true);

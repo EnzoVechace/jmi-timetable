@@ -185,7 +185,8 @@ public class LoginActivity extends Activity {
     /** 把 WebView 里的 cookie 存一份，原生请求读不到时兜底 */
     private void snapshotCookie() {
         try {
-            String ck = CookieManager.getInstance().getCookie(Net.BASE);
+            // 只取根路径会漏掉 /jsxsd 下的会话 cookie（bzb_jsxsd），所以几个关键路径一起取
+            String ck = Net.allCookies();
             if (ck != null && ck.length() > 0) {
                 Net.EXTRA_COOKIE = ck;
                 store.put("ck", ck);
@@ -207,6 +208,15 @@ public class LoginActivity extends Activity {
             @Override
             public void run() {
                 final int p = ZfClient.probe();
+                String detail = "";
+                if (p != 0) {
+                    try {
+                        Net.Resp r = ZfClient.fetchSchedule(null, null);
+                        if (r.body != null && r.body.length() < 1000) detail = ZfClient.snippet(r.body, 60);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                final String d = detail;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -218,11 +228,15 @@ public class LoginActivity extends Activity {
                         }
                         String msg;
                         if (p == 1) {
-                            msg = "还没登录成功：后台访问教务系统仍看到登录页，请重新输入验证码再点登录";
+                            msg = d.length() > 0
+                                    ? "还没登录成功：教务系统说「" + d + "」，请重新输验证码再点登录"
+                                    : "还没登录成功：后台访问教务系统仍看到登录页，请重新输入验证码再点登录";
                         } else if (p == 2) {
                             msg = "网络异常，没能确认登录状态，请稍后再试";
                         } else {
-                            msg = "教务系统返回的页面异常，请稍后再试";
+                            msg = d.length() > 0
+                                    ? "教务系统返回了异常内容「" + d + "」，请再试一次"
+                                    : "教务系统返回的页面异常，请稍后再试";
                         }
                         android.widget.Toast.makeText(LoginActivity.this, msg,
                                 android.widget.Toast.LENGTH_LONG).show();

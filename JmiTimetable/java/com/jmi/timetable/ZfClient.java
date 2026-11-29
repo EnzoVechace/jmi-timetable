@@ -30,6 +30,27 @@ public class ZfClient {
         return false;
     }
 
+    /** 取正文开头一小段（去掉换行/多余空白），用于诊断和错误提示 */
+    public static String snippet(String body, int n) {
+        if (body == null) return "";
+        String s = body.replaceAll("\\s+", " ").trim();
+        if (s.length() <= n) return s;
+        return s.substring(0, n) + "…";
+    }
+
+    /**
+     * 会话失效时教务系统不再回登录页，而是直接吐一段 JSON，
+     * 例如 {"flag":2,"msgContent":"登录超时，请重新登录"}。
+     */
+    public static boolean bodySaysRelogin(String body) {
+        if (body == null) return false;
+        String s = body.trim();
+        if (s.length() > 400) return false;
+        if (!s.startsWith("{")) return false;
+        return s.contains("重新登录") || s.contains("登录失效") || s.contains("登录超时")
+                || s.contains("未登录") || s.contains("请登录") || s.contains("会话");
+    }
+
     /** 会话是否还有效。 */
     public static boolean isLoggedIn() {
         return probe() == 0;
@@ -37,7 +58,7 @@ public class ZfClient {
 
     /**
      * 探一次"到底能不能拿到课表"，返回诊断码：
-     * 0 = 正常（拿到的就是课表页）, 1 = 被弹回登录页, 2 = HTTP/网络异常, 3 = 页面过短/空
+     * 0 = 正常（拿到的就是课表页）, 1 = 被弹回登录页/会话失效, 2 = HTTP/网络异常, 3 = 页面过短但不像登录失效
      *
      * 注意：不要用 xsMain.jspx 判断登录状态——本校直接 GET 主框架页时，
      * 即使会话有效也会被回一个登录页（len≈17742），用它判断会一直误报"登录失效"。
@@ -46,7 +67,8 @@ public class ZfClient {
         try {
             Net.Resp r = fetchSchedule(null, null);
             if (r.code != 200) return 2;
-            if (r.body == null || r.body.length() < 1000) return 3;
+            if (r.body == null || r.body.length() == 0) return 3;
+            if (r.body.length() < 1000) return bodySaysRelogin(r.body) ? 1 : 3;
             if (looksLikeLoginPage(r.body)) return 1;
             return 0;
         } catch (Throwable t) {
@@ -54,14 +76,15 @@ public class ZfClient {
         }
     }
 
-    /** 诊断用：主框架页 + 课表页各探一次，方便用户复制反馈。 */
+    /** 诊断用：主框架页 + 课表页各探一次，附带响应开头，方便用户复制反馈。 */
     public static String probeText() {
         StringBuilder sb = new StringBuilder();
         try {
             Net.Resp a = Net.request(MAIN_URL, "GET", null, Net.BASE + "/");
             sb.append("主框架页 code=").append(a.code)
                     .append(" len=").append(a.body == null ? 0 : a.body.length())
-                    .append(" login=").append(looksLikeLoginPage(a.body) ? "yes" : "no").append(' ');
+                    .append(" login=").append(looksLikeLoginPage(a.body) ? "yes" : "no")
+                    .append(" head=[").append(snippet(a.body, 60)).append("] ");
         } catch (Throwable t) {
             sb.append("主框架页 err=").append(t.getClass().getSimpleName()).append(' ');
         }
@@ -69,7 +92,9 @@ public class ZfClient {
             Net.Resp b = fetchSchedule(null, null);
             sb.append("课表页 code=").append(b.code)
                     .append(" len=").append(b.body == null ? 0 : b.body.length())
-                    .append(" login=").append(looksLikeLoginPage(b.body) ? "yes" : "no");
+                    .append(" login=").append(looksLikeLoginPage(b.body) ? "yes" : "no")
+                    .append(" relogin=").append(bodySaysRelogin(b.body) ? "yes" : "no")
+                    .append(" head=[").append(snippet(b.body, 60)).append(']');
         } catch (Throwable t) {
             sb.append("课表页 err=").append(t.getClass().getSimpleName());
         }
