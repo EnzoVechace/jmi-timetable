@@ -1,0 +1,294 @@
+package com.jmi.timetable;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+/**
+ * 内嵌教务系统登录页。
+ * 用户只需要在这里输一次"账号+密码+验证码"（有保存密码时账号密码已自动填好，只需填验证码），
+ * 登录成功后 Cookie 被系统 CookieManager 保存，之后所有同步都在后台自动完成。
+ */
+public class LoginActivity extends Activity {
+
+    private WebView web;
+    private Store store;
+    private boolean finished = false;
+    private boolean verifying = false;
+    /** 本页是不是教务系统返回的 JSON 结果页（登录失败时会出现） */
+    private boolean jsonPage = false;
+    private String lastJson = "";
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        store = new Store(this);
+
+        web = new WebView(this);
+        web.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setUserAgentString(Net.UA);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        }
+
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            cm.setAcceptThirdPartyCookies(web, true);
+        }
+
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                autofill();
+                checkLogin(url);
+            }
+        });
+
+        web.loadUrl(Net.BASE + "/");
+    }
+
+    /** 自动填账号密码 + 实时记一份明文（教务系统提交前会把密码框清空，只能提前抓） */
+    private void autofill() {
+        String acc = store.account();
+        String pwd = store.password();
+        StringBuilder js = new StringBuilder();
+        js.append("(function(){");
+        js.append("var u=document.getElementById('userAccount');");
+        js.append("var p=document.getElementById('userPassword');");
+        js.append("if(u && u.value===''){u.value=").append(JSONObject.quote(acc)).append(";}");
+        js.append("if(p && p.value===''){p.value=").append(JSONObject.quote(pwd)).append(";}");
+        // 只要这两个框里的值变了就记下来（用户手输、回车登录、点按钮登录都能抓到）
+        js.append("function mir(){try{window.__cap={u:(u?u.value:''),p:(p?p.value:'')};}catch(e){}}");
+        js.append("if(u && !u.__mir){u.__mir=1;u.addEventListener('input',mir);}");
+        js.append("if(p && !p.__mir){p.__mir=1;p.addEventListener('input',mir);}");
+        js.append("var b=document.getElementById('btn-login');");
+        js.append("if(b && !b.__cap){b.__cap=1;b.addEventListener('click',mir,true);}");
+        js.append("mir();");
+        js.append("var rc=document.getElementById('RANDOMCODE');");
+        js.append("if(rc && ").append(acc.length() > 0 ? "true" : "false").append("){rc.focus();}");
+        js.append("})();");
+        try {
+            web.evaluateJavascript(js.toString(), null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void checkLogin(String url) {
+        if (finished || verifying) return;
+        if (url == null || !url.startsWith("http")) return;
+        try {
+            // 一次拿到"页面上还有没有登录表单" + "正文前 400 字"，避免两次异步回调抢先后
+            web.evaluateJavascript(
+                    "(function(){try{var h=document.getElementById('loginForm')?'1':'0';"
+                            + "var t=document.body?document.body.innerText:'';"
+                            + "if(t.length>400)t=t.substring(0,400);"
+                            + "return h+'@@'+t;}catch(e){return '0@@';}})()",
+                    new android.webkit.ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            if (finished || verifying) return;
+                            String v = jsonUnquote(value);
+                            if (v == null) return;
+                            int sep = v.indexOf("@@");
+                            String hasForm = sep > 0 ? v.substring(0, sep) : "";
+                            String body = sep > 0 ? v.substring(sep + 2) : "";
+                            if ("1".equals(hasForm)) {
+                                jsonPage = false;
+                                return;                 // 还在登录页，等用户输入
+                            }
+                            String b = body == null ? "" : body.trim();
+                            if (b.startsWith("{") && b.contains("\"flag\"")) {
+                                jsonPage = true;
+                                lastJson = b;
+                                onJsonResult(b);
+                                return;
+                            }
+                            jsonPage = false;
+                            verify();
+                        }
+                    });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** evaluateJavascript 返回的是 JSON 字符串字面量，这里去掉外层引号和转义 */
+    private static String jsonUnquote(String raw) {
+        if (raw == null) return null;
+        try {
+            if (raw.startsWith("\"")) {
+                return new JSONObject("{\"x\":" + raw + "}").optString("x");
+            }
+            if ("null".equals(raw)) return null;
+            return raw;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 教务系统登录失败时不再跳回登录页，而是直接吐一段 JSON：
+     * {"flag":2,"msgContent":"验证码错误，请重新登录"}
+     * 以前这会被当成普通网页显示成白屏 + 一段乱码，现在读出提示并自动回到登录页重新输入。
+     */
+    private void onJsonResult(String s) {
+        int flag = -1;
+        String msg = "";
+        try {
+            int end = s.lastIndexOf('}');
+            JSONObject o = new JSONObject(end > 0 ? s.substring(0, end + 1) : s);
+            flag = o.optInt("flag", -1);
+            msg = o.optString("msgContent", "");
+        } catch (Throwable ignored) {
+        }
+
+        if (flag == 1) {
+            // 登录成功了，但没有自动跳转，手动进主框架页
+            if (msg.startsWith("http")) web.loadUrl(msg);
+            else web.loadUrl(ZfClient.MAIN_URL);
+            return;
+        }
+
+        if (msg == null || msg.trim().length() == 0) {
+            msg = "登录失败：账号、密码或验证码不正确";
+        }
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show();
+
+        // 自动回到登录页：验证码会换一张新的，账号密码已自动填好
+        web.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!finished) web.loadUrl(Net.BASE + "/");
+            }
+        }, 1200);
+    }
+
+    /** 把 WebView 里的 cookie 存一份，原生请求读不到时兜底 */
+    private void snapshotCookie() {
+        try {
+            String ck = CookieManager.getInstance().getCookie(Net.BASE);
+            if (ck != null && ck.length() > 0) {
+                Net.EXTRA_COOKIE = ck;
+                store.put("ck", ck);
+            }
+            CookieManager.getInstance().flush();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 真正验证一次会话：用原生请求去打主框架页，只有后端也认这个会话才算登录成功。
+     * 这样不会出现"页面刚跳转就关闭、然后主界面立刻报登录失效"。
+     */
+    private void verify() {
+        if (finished || verifying) return;
+        verifying = true;
+        snapshotCookie();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final int p = ZfClient.probe();
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        verifying = false;
+                        if (finished) return;
+                        if (p == 0) {
+                            succeed();
+                            return;
+                        }
+                        String msg;
+                        if (p == 1) {
+                            msg = "还没登录成功：后台访问教务系统仍看到登录页，请重新输入验证码再点登录";
+                        } else if (p == 2) {
+                            msg = "网络异常，没能确认登录状态，请稍后再试";
+                        } else {
+                            msg = "教务系统返回的页面异常，请稍后再试";
+                        }
+                        android.widget.Toast.makeText(LoginActivity.this, msg,
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void succeed() {
+        if (finished) return;
+        finished = true;
+        // 保存这次输入的账号密码
+        try {
+            web.evaluateJavascript("(function(){try{return JSON.stringify(window.__cap||{});}catch(e){return '{}';}})()",
+                    new android.webkit.ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String v) {
+                            try {
+                                String raw = v;
+                                if (raw != null && raw.length() > 2 && raw.startsWith("\"")) {
+                                    // evaluateJavascript 返回的是 JSON 字符串字面量，去掉外层引号和转义
+                                    raw = new JSONObject("{\"x\":" + raw + "}").optString("x");
+                                }
+                                JSONObject o = new JSONObject(raw == null ? "{}" : raw);
+                                String u = o.optString("u");
+                                String p = o.optString("p");
+                                if (u.length() > 0) store.setAccount(u);
+                                if (p.length() > 0) {
+                                    store.setPassword(p);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            store.setLoggedOnce(true);
+                            store.setLastSync(System.currentTimeMillis());
+                            snapshotCookie();
+                            CookieManager.getInstance().flush();
+                            setResult(RESULT_OK, new Intent());
+                            finish();
+                        }
+                    });
+        } catch (Throwable t) {
+            store.setLoggedOnce(true);
+            setResult(RESULT_OK, new Intent());
+            finish();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) {
+            web.goBack();
+        } else {
+            setResult(RESULT_CANCELED);
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            try {
+                web.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        super.onDestroy();
+    }
+}

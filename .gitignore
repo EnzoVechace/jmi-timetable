@@ -1,0 +1,17 @@
+# 本地构建工具链（637MB，不入库）
+JmiTimetable/_toolchain/
+
+# 构建产物与签名材料
+JmiTimetable/build/
+*.idsig
+*.zip
+
+# 视觉自检用的无头浏览器副本
+JmiTimetable/preview6/
+
+# 抓取到的真实页面（含个人课表数据，不入库）
+JmiTimetable/debug/
+
+# 系统临时文件
+.DS_Store
+Thumbs.db
