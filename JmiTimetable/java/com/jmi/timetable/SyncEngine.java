@@ -18,23 +18,64 @@ import java.util.Set;
 /** 一次完整同步：取课表 → 解析 → 对比 → 落盘 → 发提醒。UI 和后台任务共用。 */
 public class SyncEngine {
 
-    /** 默认作息：第 n 节课的开始时间（分钟数，从 0 点算） */
-    static int[] SECTION_START = {
+    /** 默认作息：第 n 节课的开始时间（分钟数，从 0 点算）。两节一块，块内对半分。 */
+    static final int[] DEFAULT_START = {
             0,
-            8 * 60, 8 * 60 + 55, 10 * 60, 10 * 60 + 55,
-            14 * 60, 14 * 60 + 55, 15 * 60 + 50, 16 * 60 + 45,
-            18 * 60 + 30, 19 * 60 + 25, 20 * 60 + 20, 21 * 60 + 15
+            8 * 60 + 15, 9 * 60, 10 * 60 + 5, 10 * 60 + 50,
+            13 * 60 + 40, 14 * 60 + 25, 15 * 60 + 20, 16 * 60 + 5,
+            18 * 60 + 30, 19 * 60 + 15, 20 * 60 + 10, 20 * 60 + 55
     };
-    static int[] SECTION_END = {
+    static final int[] DEFAULT_END = {
             0,
-            8 * 60 + 45, 9 * 60 + 40, 10 * 60 + 45, 11 * 60 + 40,
-            14 * 60 + 45, 15 * 60 + 40, 16 * 60 + 35, 17 * 60 + 30,
-            19 * 60 + 15, 20 * 60 + 10, 21 * 60 + 5, 22 * 60
+            9 * 60, 9 * 60 + 45, 10 * 60 + 50, 11 * 60 + 35,
+            14 * 60 + 25, 15 * 60 + 10, 16 * 60 + 5, 16 * 60 + 50,
+            19 * 60 + 15, 20 * 60, 20 * 60 + 55, 21 * 60 + 40
     };
+    static int[] SECTION_START = DEFAULT_START.clone();
+    static int[] SECTION_END = DEFAULT_END.clone();
+
+    /** 用户自定义作息只加载一次（后台闹钟/前台界面共用同一份静态数组） */
+    private static boolean customLoaded = false;
+
+    static void ensureCustomTimes(Context ctx) {
+        if (customLoaded || ctx == null) return;
+        customLoaded = true;
+        try {
+            applyCustomTimes(new Store(ctx).get("sectionTimes", ""));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 解析 {"start":[13 个分钟值],"end":[...]}，非法数据直接忽略，保留原值 */
+    static void applyCustomTimes(String json) {
+        if (json == null || json.length() < 8) return;
+        try {
+            JSONObject o = new JSONObject(json);
+            JSONArray a = o.optJSONArray("start");
+            JSONArray b = o.optJSONArray("end");
+            if (a == null || b == null) return;
+            int n = Math.min(a.length(), b.length());
+            int[] ns = DEFAULT_START.clone();
+            int[] ne = DEFAULT_END.clone();
+            for (int i = 0; i < ns.length && i < n; i++) {
+                ns[i] = a.optInt(i, DEFAULT_START[i]);
+                ne[i] = b.optInt(i, DEFAULT_END[i]);
+            }
+            ns[0] = 0;
+            ne[0] = 0;
+            for (int i = 1; i < ns.length; i++) {
+                if (ns[i] < 0 || ne[i] <= 0 || ne[i] <= ns[i] || ne[i] > 24 * 60) return;
+            }
+            SECTION_START = ns;
+            SECTION_END = ne;
+        } catch (Throwable ignored) {
+        }
+    }
 
     public static JSONObject sync(Context ctx, boolean manual) {
         JSONObject out = new JSONObject();
         Store st = new Store(ctx);
+        ensureCustomTimes(ctx);
         try {
             // 登录时存下的 cookie 快照：个别机型 CookieManager 读不到时兜底
             Net.EXTRA_COOKIE = st.get("ck", "");

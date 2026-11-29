@@ -18,6 +18,7 @@ public class AlarmScheduler {
     public static void reschedule(Context ctx, Store st, List<ScheduleParser.Course> courses) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
+        SyncEngine.ensureCustomTimes(ctx);
         String w1 = st.week1();
         if (w1 == null || w1.length() == 0) return;
         int before = st.remindBefore();

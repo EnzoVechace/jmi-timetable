@@ -7,7 +7,7 @@
 (function () {
   var ROW = 62;      // 每节行高，与 style.css 的 --row 一致
   var HEAD = 34;     // 表头行高
-  var GUT = 22;      // 左侧节次列宽
+  var GUT = 34;      // 左侧节次列宽（放得下"1-2 / 08:15 / 09:45"三行）
 
   var S = {
     settings: {},
@@ -118,6 +118,10 @@
     S.courses = o.courses || [];
     S.sectionStart = o.sectionStart || [];
     S.sectionEnd = o.sectionEnd || [];
+    // 原生没给时间（旧版本或异常）时，用学校默认作息兜底
+    if (!S.sectionStart[1] || !S.sectionEnd[2]) {
+      for (var dk = 1; dk <= 6; dk++) setBlockTimes(dk, DEFAULT_BLOCKS[dk - 1][0], DEFAULT_BLOCKS[dk - 1][1]);
+    }
     S.serverWeek = o.serverWeek || 0;
     if (!S.viewWeek) S.viewWeek = currentWeek();
     renderAll();
@@ -199,7 +203,59 @@
       var s2 = S.courses[i].s2 || 0;
       if (s2 > m) m = s2;
     }
-    return Math.min(m, 14);
+    return Math.min(m, 12);
+  }
+
+  /** 两节一块：1-2、3-4 …（最大的那节是单数时，最后一块只含一节） */
+  function sectionBlocks(maxS) {
+    var out = [], s = 1;
+    while (s <= maxS) {
+      var e = Math.min(s + 1, maxS);
+      out.push({ s1: s, s2: e });
+      s += 2;
+    }
+    return out;
+  }
+
+  function hhmm(min) {
+    if (min == null || isNaN(min)) return '';
+    var m = Math.round(min);
+    if (m < 0) m = 0;
+    return pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+  }
+
+  /** 节次列太窄，"08:15" 写成 "8:15" */
+  function shortHM(s) {
+    return String(s || '').replace(/^0/, '');
+  }
+
+  /** 默认作息（和 Java 侧 DEFAULT_START/END 一致） */
+  var DEFAULT_BLOCKS = [
+    ['08:15', '09:45'], ['10:05', '11:35'], ['13:40', '15:10'],
+    ['15:20', '16:50'], ['18:30', '20:00'], ['20:10', '21:40']
+  ];
+
+  /** 把两节一块的起止时间摊到每小节上（块内对半分） */
+  function setBlockTimes(k, startStr, endStr) {
+    var a = parseHM(startStr), b = parseHM(endStr);
+    if (a == null || b == null || b <= a) return false;
+    var s1 = k * 2 - 1;
+    var len = (b - a) / 2;
+    for (var i = 0; i < 2; i++) {
+      S.sectionStart[s1 + i] = hhmm(a + i * len);
+      S.sectionEnd[s1 + i] = hhmm(a + (i + 1) * len);
+    }
+    return true;
+  }
+
+  function saveSectionTimes() {
+    var st = [], en = [];
+    for (var i = 0; i <= 12; i++) {
+      var a = parseHM(S.sectionStart[i]), b = parseHM(S.sectionEnd[i]);
+      st.push(a == null ? 0 : a);
+      en.push(b == null ? 0 : b);
+    }
+    nativeCall('setSectionTimes', JSON.stringify({ start: st, end: en }));
   }
 
   var gridBuilt = false;
@@ -246,13 +302,17 @@
       frag.appendChild(h);
     }
 
-    // 节次列
-    for (var s = 1; s <= maxS; s++) {
+    // 节次列：两节一格，写"1-2 / 上课 / 下课"
+    var blocks = sectionBlocks(maxS);
+    for (var bi = 0; bi < blocks.length; bi++) {
+      var bk = blocks[bi];
       var sc = document.createElement('div');
       sc.className = 'sect';
-      sc.innerHTML = '<b>' + s + '</b>' + (S.sectionStart[s] ? '<span>' + S.sectionStart[s] + '</span>' : '<span>&nbsp;</span>');
+      sc.innerHTML = '<b>' + (bk.s2 > bk.s1 ? bk.s1 + '-' + bk.s2 : bk.s1) + '</b>' +
+        '<span>' + shortHM(S.sectionStart[bk.s1]) + '</span>' +
+        '<span>' + shortHM(S.sectionEnd[bk.s2]) + '</span>';
       sc.style.gridColumn = '1';
-      sc.style.gridRow = String(s + 1);
+      sc.style.gridRow = String(bk.s1 + 1) + ' / span ' + (bk.s2 - bk.s1 + 1);
       frag.appendChild(sc);
     }
 
@@ -440,6 +500,54 @@
     $('accountVal').textContent = st.account ? st.account : '未登录';
     $('termVal').textContent = st.termLabel || '—';
     $('lastSyncVal').textContent = st.lastSyncText || '—';
+    buildTimeRows();
+  }
+
+  /** 「我的」页的上下课时间编辑行：两节一块，6 块 */
+  function buildTimeRows() {
+    var box = $('timeRows');
+    if (!box) return;
+    var html = '';
+    for (var k = 1; k <= 6; k++) {
+      var s1 = k * 2 - 1, s2 = k * 2;
+      var a = S.sectionStart[s1] || '', b = S.sectionEnd[s2] || '';
+      html += '<div class="row"><div class="k">第' + s1 + '-' + s2 + '节</div>' +
+        '<div class="tv">' +
+        '<input type="time" class="date-input t-in" data-k="' + k + '" data-f="s" value="' + a + '">' +
+        '<span class="tv-dash">—</span>' +
+        '<input type="time" class="date-input t-in" data-k="' + k + '" data-f="e" value="' + b + '">' +
+        '</div></div>';
+    }
+    box.innerHTML = html;
+  }
+
+  function onTimeEdit(e) {
+    var t = e.target;
+    if (!t || !t.getAttribute || !t.getAttribute('data-k')) return;
+    var k = +t.getAttribute('data-k');
+    var s1 = k * 2 - 1, s2 = k * 2;
+    var inpS = $('timeRows').querySelector('.t-in[data-k="' + k + '"][data-f="s"]');
+    var inpE = $('timeRows').querySelector('.t-in[data-k="' + k + '"][data-f="e"]');
+    if (!inpS || !inpE) return;
+    if (!setBlockTimes(k, inpS.value, inpE.value)) {
+      toast('下课时间要晚于上课时间');
+      buildTimeRows();
+      return;
+    }
+    saveSectionTimes();
+    renderGrid();
+    renderToday(true);
+    buildTimeRows();
+    toast('已保存：第' + s1 + '-' + s2 + '节 ' + (S.sectionStart[s1] || '') + ' – ' + (S.sectionEnd[s2] || ''));
+  }
+
+  function resetTimes() {
+    for (var k = 1; k <= 6; k++) setBlockTimes(k, DEFAULT_BLOCKS[k - 1][0], DEFAULT_BLOCKS[k - 1][1]);
+    saveSectionTimes();
+    renderGrid();
+    renderToday(true);
+    buildTimeRows();
+    toast('已恢复默认作息');
   }
 
   function bindSettings() {
@@ -450,6 +558,13 @@
     if (st.week1) $('week1Input').value = st.week1;
     var cwIn = $('curWeekInput');
     if (cwIn) cwIn.value = st.week1 ? String(currentWeek()) : '';
+
+    var box = $('timeRows');
+    if (box && !box.__timeBound) {
+      box.__timeBound = true;
+      box.addEventListener('change', onTimeEdit);
+    }
+    buildTimeRows();
   }
 
   function updateWeekHint() {
@@ -646,6 +761,8 @@
   $('actRelogin').onclick = function () { nativeCall('login'); };
   $('actExport').onclick = function () { nativeCall('exportRaw'); };
   $('actDebug').onclick = function () { nativeCall('copyDebug'); };
+  var rt = $('actResetTimes');
+  if (rt) rt.onclick = function () { resetTimes(); };
   $('actLogout').onclick = function () {
     if (confirm('会清除本地账号、密码和课表缓存，确定吗？')) {
       nativeCall('logout');

@@ -15,7 +15,7 @@ html,body{margin:0;padding:0;height:100%;overflow:hidden}
   --warn-ink:#8A5A00;
   --row:62px;
   --head:34px;
-  --gut:22px;
+  --gut:34px;
 }
 
 @media (prefers-color-scheme: dark){
@@ -148,10 +148,10 @@ body{
 
 .sect{
   display:flex;flex-direction:column;align-items:center;justify-content:center;
-  gap:1px;color:var(--ink3);
+  gap:0;color:var(--ink3);
 }
-.sect b{font-size:11px;font-weight:700;color:var(--ink2)}
-.sect span{font-size:9px;letter-spacing:-.2px}
+.sect b{font-size:10.5px;font-weight:800;color:var(--ink2);letter-spacing:-.3px}
+.sect span{font-size:8px;line-height:1.25;letter-spacing:-.2px}
 
 .course{
   border-radius:11px;margin:2px 3px;padding:5px 5px;
@@ -234,8 +234,14 @@ body{
   font-size:12.5px;color:var(--accent);max-width:62%;
   font-family:inherit;
 }
-.switch{position:relative;display:inline-block;width:44px;height:25px;flex:0 0 44px}
-.switch input{opacity:0;width:0;height:0;position:absolute}
+/* 上下课时间编辑：两个 time 输入 + 中间破折号 */
+.tv{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.tv .date-input{
+  max-width:none;width:84px;text-align:center;padding:7px 4px;
+  font-variant-numeric:tabular-nums;
+}
+.tv-dash{color:var(--ink3);font-size:12px}
+.switch{position:relative;display:inline-block;width:44px;height:25px;flex:0 0 44px}.switch input{opacity:0;width:0;height:0;position:absolute}
 .switch span{position:absolute;inset:0;background:#D7DDEA;border-radius:20px;transition:background .18s}
 .switch span:before{
   content:"";position:absolute;width:19px;height:19px;left:3px;top:3px;background:#fff;

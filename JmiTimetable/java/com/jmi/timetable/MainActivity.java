@@ -125,6 +125,7 @@ public class MainActivity extends Activity {
         public String getState() {
             JSONObject o = new JSONObject();
             try {
+                SyncEngine.ensureCustomTimes(MainActivity.this);
                 JSONObject st = new JSONObject();
                 st.put("account", store.account());
                 st.put("hasPwd", store.hasPassword());
@@ -239,6 +240,20 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setWeek1(String d) {
             store.setWeek1(d);
+        }
+
+        /** 用户自定义上下课时间：{"start":[13 个分钟值],"end":[...]}，同时驱动上课前提醒 */
+        @JavascriptInterface
+        public void setSectionTimes(String json) {
+            if (json == null || json.length() < 8) return;
+            store.put("sectionTimes", json);
+            SyncEngine.applyCustomTimes(json);
+            JSONObject r = new JSONObject();
+            try {
+                r.put("ok", true);
+            } catch (Throwable ignored) {
+            }
+            pushToJs("times", r);
         }
 
         /** 把最近一次抓到的课表原始页复制到剪贴板，方便反馈解析问题 */
