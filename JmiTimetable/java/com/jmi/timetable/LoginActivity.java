@@ -70,6 +70,18 @@ public class LoginActivity extends Activity {
             }
         });
 
+        // 进登录页前先把这个站点的 Cookie 清干净。
+        // 旧版本的原生请求在 / 和 /jsxsd 下各写过一份同名（bzb_jsxsd）但值不同的会话 cookie，
+        // 登录 POST 会把两份一起送出去，服务端按 path 取到旧的那份去校验验证码 ——
+        // 表现就是"账号密码验证码都对，还是被弹回登录页"。清空后由这次登录自己建立唯一的一份。
+        try {
+            CookieManager.getInstance().removeAllCookies(null);
+            CookieManager.getInstance().flush();
+            Net.EXTRA_COOKIE = "";
+            lg("登录页启动：已清空旧 Cookie，准备重新建立会话");
+        } catch (Throwable ignored) {
+        }
+
         web.loadUrl(Net.BASE + "/");
     }
 
@@ -159,24 +171,17 @@ public class LoginActivity extends Activity {
                             String body = sep > 0 ? v.substring(sep + 2) : "";
                             if ("1".equals(hasForm)) {
                                 jsonPage = false;
-                                // 用户刚提交过，页面却又回到登录表单 —— 说明这次登录被服务器打回来了
+                                // 提交过登录、页面却仍显示登录表单 —— 有两种可能：
+                                // ① 真失败了（验证码/密码不对）；② 其实登录成功，只是本校
+                                // GET 主框架页 xsMain.jspx 时"即使已登录也回登录页"（1.5 就踩过）。
+                                // 所以这里不急着报错，先用页面会话真打一次课表接口来判定：
+                                // 拿到 241KB 课表就是成功，拿到 JSON/登录页才算真失败。
                                 long since = System.currentTimeMillis() - submittedAt;
-                                if (submittedAt > 0 && since > 1800 && since < 90_000L) {
-                                    String b0 = body == null ? "" : body.trim();
-                                    String tip;
-                                    if (b0.contains("验证码")) tip = "登录没成功：验证码不对（已换新验证码，重输这 4 位即可）";
-                                    else if (b0.contains("密码")) tip = "登录没成功：密码不对";
-                                    else if (b0.contains("账号")) tip = "登录没成功：账号不对";
-                                    else tip = "登录没成功：服务器又把你送回登录页（多为验证码或密码不对）";
-                                    if (System.currentTimeMillis() - lastBounceTip > 3000) {
-                                        lastBounceTip = System.currentTimeMillis();
-                                        store.put("lgLastErr", tip);
-                                        lg("提交后被弹回登录页：" + (b0.length() > 0 ? b0.substring(0, Math.min(80, b0.length())) : "无提示文字"));
-                                        toastLater(tip);
-                                        showTipOnPage(tip);
-                                    }
+                                if (submittedAt > 0 && since > 1200 && since < 90_000L) {
+                                    lg("提交后页面仍是登录页，先用页面会话打一次课表接口判定");
+                                    fetchVerify();
                                 }
-                                return;                 // 还在登录页，等用户输入
+                                return;
                             }
                             String b = body == null ? "" : body.trim();
                             if (b.startsWith("{") && (b.contains("\"flag\"") || b.contains("\"flag1\""))) {
@@ -306,14 +311,17 @@ public class LoginActivity extends Activity {
         }
         if (ZfClient.looksLikeLoginPage(payload)) {
             lg("WebView 抓到的是登录页（会话没建立）");
-            store.put("lgLastErr", "页面又回到登录页，会话没建立");
-            toastLater("还没登录成功：页面又回到了登录页，请重输验证码");
-            backToLogin(1200);
+            submittedAt = 0;
+            String tip = "登录没成功：服务器又把请求打回登录页（多为验证码或密码不对，请重输）";
+            store.put("lgLastErr", tip);
+            toastLater(tip);
+            backToLogin(1400);
             return;
         }
         if (payload.length() < 1000) {
             String s = payload.trim();
             lg("WebView 抓到短响应 " + payload.length() + " 字符：" + s);
+            submittedAt = 0;
             String msg = ZfClient.bodySaysRelogin(s)
                     ? "还没登录成功：教务系统说「" + ZfClient.snippet(s, 60) + "」"
                     : "还没登录成功：教务系统返回「" + ZfClient.snippet(s, 60) + "」";

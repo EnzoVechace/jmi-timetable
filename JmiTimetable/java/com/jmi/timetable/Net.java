@@ -142,22 +142,10 @@ public class Net {
     }
 
     private static void absorbCookies(String url, HttpURLConnection conn) {
-        try {
-            Map<String, List<String>> h = conn.getHeaderFields();
-            for (Map.Entry<String, List<String>> e : h.entrySet()) {
-                if (e.getKey() == null) continue;
-                if (!"set-cookie".equalsIgnoreCase(e.getKey())) continue;
-                for (String v : e.getValue()) {
-                    if (v == null) continue;
-                    String pair = v.split(";", 2)[0].trim();
-                    if (pair.contains("=")) {
-                        CookieManager.getInstance().setCookie(url, pair);
-                    }
-                }
-            }
-            CookieManager.getInstance().flush();
-        } catch (Throwable ignored) {
-        }
+        // 故意留空：原生请求只读 Cookie，绝不回写 CookieManager。
+        // 回写会在 / 和 /jsxsd 两个 path 下各产生一份同名（bzb_jsxsd）会话 cookie，
+        // WebView 随后把两份一起发送，服务端按 path 取到旧值 —— 这就是
+        // "账号密码验证码都对，登录还是被打回登录页""会话看着在、实际不认"的根源。
     }
 
     public static String formEncode(Map<String, String> form) {
@@ -237,7 +225,7 @@ public class Net {
             }
             // 只有正常响应才吸收 Set-Cookie：会话失效时服务器下发的匿名 cookie
             // 会把 CookieManager 里有效的会话覆盖掉，这正是"用一会儿就掉线"的来源之一
-            if (!isFailBody(r.body)) absorbCookies(cur, conn);
+            // 注意：原生请求不再把响应里的 Set-Cookie 写回 CookieManager（见文件头注释）。
             conn.disconnect();
             return r;
         }
