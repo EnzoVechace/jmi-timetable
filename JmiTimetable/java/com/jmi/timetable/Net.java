@@ -38,7 +38,7 @@ public class Net {
     /** 登录页里拿到的 Cookie 快照。个别机型上 CookieManager 读不到时用它兜底。 */
     public static String EXTRA_COOKIE = "";
 
-    /** 把 CookieManager 里的 cookie 和兜底快照合并（同名以 CookieManager 为准，重复名只留最后一个）。 */
+    /** 把 CookieManager 里的 cookie 和兜底快照合并（同名以 CookieManager 为准，顺序保持原样）。 */
     private static String cookieFor(String url) {
         String fromCm = "";
         try {
@@ -50,21 +50,46 @@ public class Net {
         if (extra.length() == 0) return dedup(fromCm);
         if (fromCm.length() == 0) return dedup(extra);
 
-        java.util.LinkedHashMap<String, String> m = new java.util.LinkedHashMap<String, String>();
-        addPairs(m, fromCm, true);
-        java.util.LinkedHashMap<String, String> ex = new java.util.LinkedHashMap<String, String>();
-        addPairs(ex, extra, true);
-        for (java.util.Map.Entry<String, String> e : ex.entrySet()) {
-            if (!m.containsKey(e.getKey())) m.put(e.getKey(), e.getValue());
+        String base = dedup(fromCm);
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<String>();
+        for (String part : base.split(";")) {
+            String p = part.trim();
+            int eq = p.indexOf('=');
+            if (eq > 0) names.add(p.substring(0, eq).trim());
         }
-        return join(m);
+        StringBuilder sb = new StringBuilder(base);
+        for (String part : dedup(extra).split(";")) {
+            String p = part.trim();
+            int eq = p.indexOf('=');
+            if (eq <= 0) continue;
+            String nm = p.substring(0, eq).trim();
+            if (names.contains(nm)) continue;     // CookieManager 已有同名，就不拿旧快照盖它
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(p);
+        }
+        return sb.toString();
     }
 
-    /** 同一个域名下同名 cookie 可能出现在多个 path（如 bzb_jsxsd），拼进请求头前必须去重 */
+    /**
+     * 只去掉"完全相同"的重复项，保留顺序和同名的多份。
+     * 原因：本校 bzb_jsxsd 在 / 和 /jsxsd 各存一份（值可能不同），WebView 是把两份按顺序都发出去的，
+     * 服务端认靠前那份（更具体的 path）。以前按名字合并成"最后一份"，等于把 /jsxsd 的有效会话
+     * 换成了根路径下的旧值，服务器就直接回 {"flag1":2,"msgContent":"请先登录系统"}。
+     */
     private static String dedup(String header) {
-        java.util.LinkedHashMap<String, String> m = new java.util.LinkedHashMap<String, String>();
-        addPairs(m, header, true);
-        return join(m);
+        if (header == null) return "";
+        StringBuilder sb = new StringBuilder();
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
+        for (String part : header.split(";")) {
+            String p = part.trim();
+            if (p.length() == 0) continue;
+            int eq = p.indexOf('=');
+            if (eq <= 0) continue;
+            if (!seen.add(p)) continue;
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(p);
+        }
+        return sb.toString();
     }
 
     private static String join(java.util.LinkedHashMap<String, String> m) {

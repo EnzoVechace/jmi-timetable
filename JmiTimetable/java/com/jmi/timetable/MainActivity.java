@@ -15,6 +15,8 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -29,6 +31,10 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private Store store;
+    /** 学校域名上的隐藏 WebView：用它自己的会话抓课表，绕开原生请求与 WebView 之间的 Cookie 差异 */
+    private WebView webFetch;
+    private boolean webFetchBusy = false;
+    private boolean webFetchSilent = true;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -194,6 +200,11 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     final JSONObject r = SyncEngine.sync(MainActivity.this, true);
+                    if (r.optBoolean("needLogin")) {
+                        // 原生请求被服务器判"未登录"，但页面会话可能还是好的：立刻用隐藏 WebView 再抓一次
+                        webSyncAsync(false);
+                        return;
+                    }
                     pushToJs("sync", r);
                 }
             }).start();
@@ -311,6 +322,8 @@ public class MainActivity extends Activity {
 
                 sb.append("会话探测：").append(ZfClient.probeText()).append('\n');
                 sb.append("UA：").append(Net.UA).append('\n');
+                String lgl = store.get("lgLog", "");
+                sb.append("登录日志：").append(lgl.length() == 0 ? "（本次没进过登录页）" : lgl).append('\n');
                 sb.append("版本：").append(versionName()).append(" / targetSdk 34");
             } catch (Throwable t) {
                 sb.append("\n诊断出错：").append(t.getClass().getSimpleName());
@@ -432,6 +445,12 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == 100 && resultCode == RESULT_OK) {
             runJs("window.refreshFromNative && window.refreshFromNative()");
+            // 登录页里已经用 WebView 会话把课表抓下来了：这次别再跑原生同步，
+            // 否则原生请求万一还是被服务器判"未登录"，会立刻把 dead 标回 1，看起来像"登录没成功"。
+            if ("1".equals(store.get("htmlSynced", "0"))) {
+                runJs("window.toastJs && window.toastJs('已登录，课表已更新')");
+                return;
+            }
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -442,45 +461,142 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 用"学校域名上的隐藏 WebView"去抓课表：请求来自页面自己的上下文，
+     * Cookie、UA、Referer 全都和登录页一致，服务器一定认这个会话。
+     * 前台同步优先走这条路；原生 HTTP 只留给后台任务当备用。
+     */
+    private void webSyncAsync(final boolean silent) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webFetchBusy) return;
+                if (!Net.networkAvailable(MainActivity.this)) return;
+                webFetchBusy = true;
+                webFetchSilent = silent;
+                try {
+                    if (webFetch == null) {
+                        webFetch = new WebView(MainActivity.this);
+                        WebSettings s = webFetch.getSettings();
+                        s.setJavaScriptEnabled(true);
+                        s.setDomStorageEnabled(true);
+                        s.setUserAgentString(Net.UA);
+                        if (Build.VERSION.SDK_INT >= 21) {
+                            s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(webFetch, true);
+                        }
+                        webFetch.setLayoutParams(new ViewGroup.LayoutParams(1, 1));
+                        try {
+                            // 挂到界面上但完全透明、只有 1px，避免个别机型上"没挂载的 WebView 不执行 JS"
+                            webFetch.setAlpha(0f);
+                            ((ViewGroup) findViewById(android.R.id.content)).addView(webFetch);
+                        } catch (Throwable ignored) {
+                        }
+                        webFetch.addJavascriptInterface(new WebFetchBridge(), "Cap");
+                        webFetch.setWebViewClient(new WebViewClient() {
+                            @Override
+                            public void onPageFinished(WebView v, String url) {
+                                super.onPageFinished(v, url);
+                                if (webFetchBusy) fetchInWebView();
+                            }
+                        });
+                        webFetch.loadUrl(ZfClient.MAIN_URL);
+                        return;      // onPageFinished 会接着抓
+                    }
+                    fetchInWebView();
+                } catch (Throwable t) {
+                    webFetchBusy = false;
+                }
+            }
+        });
+    }
+
+    private void fetchInWebView() {
+        try {
+            webFetch.evaluateJavascript(
+                    "(function(){try{fetch('/jsxsd/xskb/xskb_list.do',{method:'POST',credentials:'include',"
+                            + "headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'xn=&xq=&zc='})"
+                            + ".then(function(r){return r.text();})"
+                            + ".then(function(t){Cap.page(t);})"
+                            + ".catch(function(e){Cap.page('ERR:'+(e&&e.message));});"
+                            + "}catch(e){Cap.page('ERR:'+e);}})()", null);
+        } catch (Throwable t) {
+            webFetchBusy = false;
+        }
+    }
+
+    public class WebFetchBridge {
+        @JavascriptInterface
+        public void page(final String payload) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    onWebFetched(payload);
+                }
+            });
+        }
+    }
+
+    private void onWebFetched(String payload) {
+        webFetchBusy = false;
+        if (payload == null || payload.length() == 0 || payload.startsWith("ERR:")) {
+            if (!webFetchSilent) toastText("页面会话抓取失败，稍后再试");
+            return;
+        }
+        if (payload.length() < 1000 || ZfClient.looksLikeLoginPage(payload)) {
+            // 页面会话都拿不到课表，那就是真的掉线了：标失效、亮提示条
+            store.put("dead", "1");
+            runJs("window.showLoginHint && window.showLoginHint()");
+            if (!webFetchSilent) toastText("会话已失效：" + ZfClient.snippet(payload, 40));
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                JSONObject r = SyncEngine.syncFromHtml(MainActivity.this, payload);
+                if (webFetchSilent && r.optBoolean("ok")) {
+                    try {
+                        r.put("silent", true);
+                        r.put("message", "自动同步完成");
+                    } catch (Throwable ignored) {
+                    }
+                }
+                pushToJs("sync", r);
+                if (r.optBoolean("ok")) {
+                    runJs("window.reloadState && window.reloadState()");
+                }
+            }
+        }).start();
+    }
+
+    private void toastText(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         // 后台同步过就刷新一下数据，但不改变当前浏览的周次
         runJs("window.reloadState && window.reloadState()");
-        keepAliveAsync();
+        webSyncAsync(true);
     }
 
     /**
-     * 打开 App 就顺手"焐"一次会话：真正打一次课表页。
-     * 有效 → 清掉失效标记；失效 → 记录标记并让界面亮出"补验证码"的提示条。
-     * 这样掉线是可见的，不会等到用户点同步才发现。
+     * 打开 App / 回到前台就顺手用页面会话抓一次课表：
+     * 拿到 241KB 就是在线（顺便清掉失效标记、刷新 Cookie 快照）；
+     * 页面自己都拿不到才标失效、亮提示条 —— 这样不会因为原生请求的偶发失败误报"未登录"。
      */
     private void keepAliveAsync() {
         if (!store.loggedOnce()) return;
-        final Store st = store;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Net.EXTRA_COOKIE = st.get("ck", "");
-                    if (!Net.networkAvailable(MainActivity.this)) return;
-                    boolean ok = ZfClient.isLoggedIn();
-                    st.put("dead", ok ? "0" : "1");
-                    if (ok) {
-                        try {
-                            String ck = Net.allCookies();
-                            if (ck != null && ck.length() > 0) {
-                                st.put("ck", ck);
-                                Net.EXTRA_COOKIE = ck;
-                            }
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    runJs("window.reloadState && window.reloadState()");
-                } catch (Throwable ignored) {
-                }
-            }
-        }).start();
+        webSyncAsync(true);
     }
 
     @Override
@@ -500,6 +616,14 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
+        if (webFetch != null) {
+            try {
+                webFetch.destroy();
+            } catch (Throwable ignored) {
+            }
+            webFetch = null;
+        }
         super.onDestroy();
     }
 }
+

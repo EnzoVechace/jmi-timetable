@@ -107,6 +107,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.classList.add('hidden'); }, 2400);
   }
+  window.toastJs = toast;
 
   /* ---------- 状态 ---------- */
   function loadState() {
@@ -180,6 +181,12 @@
         return;
       }
       if (!o.ok) { toast(o.message || '同步失败'); return; }
+      if (o.silent) {
+        // 回到前台自动抓的一次：不打扰，只把数据刷新过来
+        S.renderedWeek = -1;
+        loadState();
+        return;
+      }
       if (o.changes && o.changes.length) toast('课表有 ' + o.changes.length + ' 处变动：' + o.changes[0]);
       else toast(o.message || '已同步');
       S.viewWeek = 0;

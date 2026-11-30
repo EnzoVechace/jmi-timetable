@@ -73,6 +73,18 @@ public class SyncEngine {
     }
 
     public static JSONObject sync(Context ctx, boolean manual) {
+        return sync(ctx, manual, null);
+    }
+
+    /**
+     * 登录页里已经用 WebView 自己的会话把课表 HTML 抓回来了：直接解析收尾。
+     * 这条路径完全不依赖原生 HTTP 的 Cookie，登录刚成功时最可靠。
+     */
+    public static JSONObject syncFromHtml(Context ctx, String body) {
+        return sync(ctx, true, body);
+    }
+
+    public static JSONObject sync(Context ctx, boolean manual, String body) {
         JSONObject out = new JSONObject();
         Store st = new Store(ctx);
         ensureCustomTimes(ctx);
@@ -80,13 +92,15 @@ public class SyncEngine {
             // 登录时存下的 cookie 快照：个别机型 CookieManager 读不到时兜底
             Net.EXTRA_COOKIE = st.get("ck", "");
 
-            if (!Net.networkAvailable(ctx)) {
+            if (body == null && !Net.networkAvailable(ctx)) {
                 out.put("ok", false);
                 out.put("error", "NETWORK");
                 out.put("message", "当前没有网络");
                 return out;
             }
 
+            String html = body;
+            if (html == null) {
             // 直接用"能不能拿到课表"判断登录状态，不再先探主框架页
             Net.Resp resp = ZfClient.fetchSchedule(st.termXn(), st.termXq());
             if (resp.code != 200) {
@@ -125,10 +139,14 @@ public class SyncEngine {
                 out.put("message", "登录状态已失效，需要重新登录一次");
                 return out;
             }
+            html = resp.body;
+            } else {
+                st.put("dead", "0");
+            }
 
-            saveRaw(ctx, resp.body);
+            saveRaw(ctx, html);
 
-            ScheduleParser.Result pr = ScheduleParser.parse(resp.body);
+            ScheduleParser.Result pr = ScheduleParser.parse(html);
             if (pr.error.equals("NEED_LOGIN")) {
                 out.put("ok", false);
                 out.put("needLogin", true);
