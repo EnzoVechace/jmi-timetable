@@ -40,6 +40,9 @@
     <div id="weekHint" class="hint hidden">
       <span>周次还没校准，可能显示错周</span> · <a id="weekHintBtn">设置当前第几周</a>
     </div>
+    <div id="loginHint" class="hint bad hidden">
+      <span>教务系统会话已过期（课表是最新的旧数据）</span> · <a id="loginHintBtn">补一次验证码</a>
+    </div>
     <div class="grid-wrap">
       <div class="today-col hidden" id="todayCol"></div>
       <div class="grid-lines" id="gridLines"></div>
@@ -124,7 +127,7 @@
 
     <div class="about">
       <p>数据直接来自江苏海事职业技术学院教务一体化系统，账号密码只保存在本机（AES 加密），不上传任何服务器。</p>
-      <p id="verLine">版本 1.9</p>
+      <p id="verLine">版本 1.10</p>
     </div>
   </section>
 
@@ -161,6 +164,7 @@
 <script src="app.js"></script>
 </body>
 </html>
+
 
 
 

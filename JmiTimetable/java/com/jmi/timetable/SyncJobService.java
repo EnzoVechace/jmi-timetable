@@ -8,7 +8,7 @@ import android.os.Build;
 /**
  * 两个后台任务：
  *  - JOB_SYNC：每 3 小时完整同步一次（拉课表、对比变动、重排提醒）
- *  - JOB_KEEP：每 20 分钟轻量 ping 一次主页面，把登录会话"焐"住，避免频繁重新登录
+ *  - JOB_KEEP：每 15 分钟真打一次课表页，把登录会话"焐"住；失效时记标记、只提醒一次
  */
 public class SyncJobService extends JobService {
 
@@ -32,7 +32,20 @@ public class SyncJobService extends JobService {
                     if (id == JOB_SYNC) {
                         SyncEngine.sync(ctx, false);
                     } else if (id == JOB_KEEP) {
-                        if (!ZfClient.isLoggedIn()) {
+                        boolean ok = ZfClient.isLoggedIn();
+                        String prev = st.get("dead", "0");
+                        st.put("dead", ok ? "0" : "1");
+                        if (ok) {
+                            try {
+                                String ck = Net.allCookies();
+                                if (ck != null && ck.length() > 0) {
+                                    st.put("ck", ck);
+                                    Net.EXTRA_COOKIE = ck;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        } else if (!"1".equals(prev)) {
+                            // 只在"由有效变失效"那一刻提醒一次，避免每 15 分钟弹一次
                             Notifier.notifyNeedLogin(ctx);
                         }
                     }
@@ -52,8 +65,8 @@ public class SyncJobService extends JobService {
     public static void schedule(Context ctx, boolean periodic, long intervalMs) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
         schedule(ctx, JOB_SYNC, periodic, intervalMs);
-        // 保活任务：20 分钟一次（系统最小 15 分钟）
-        schedule(ctx, JOB_KEEP, periodic, 20L * 60 * 1000);
+        // 保活任务：15 分钟一次（系统最小周期；比教务系统 30 分钟会话超时更密）
+        schedule(ctx, JOB_KEEP, periodic, 15L * 60 * 1000);
     }
 
     private static void schedule(Context ctx, int jobId, boolean periodic, long intervalMs) {
@@ -83,3 +96,4 @@ public class SyncJobService extends JobService {
         }
     }
 }
+

@@ -47,8 +47,8 @@ public class ZfClient {
         String s = body.trim();
         if (s.length() > 400) return false;
         if (!s.startsWith("{")) return false;
-        return s.contains("重新登录") || s.contains("登录失效") || s.contains("登录超时")
-                || s.contains("未登录") || s.contains("请登录") || s.contains("会话");
+        // 本校实际返回的是 {"flag1":2,"msgContent":"请先登录系统"}，"flag" 后面还带个 1
+        return s.contains("登录") || s.contains("会话");
     }
 
     /** 会话是否还有效。 */

@@ -106,6 +106,16 @@ public class Net {
         }
     }
 
+    /** 会话失效/被弹回登录页的响应：这种响应里的 Set-Cookie 不能写回 CookieManager */
+    private static boolean isFailBody(String body) {
+        if (body == null) return false;
+        if (body.contains("name=\"userAccount\"") || body.contains("id=\"loginForm\"")
+                || body.contains("verifycode.servlet")) return true;
+        String s = body.trim();
+        if (s.length() > 0 && s.length() < 400 && s.startsWith("{") && s.contains("登录")) return true;
+        return false;
+    }
+
     private static void absorbCookies(String url, HttpURLConnection conn) {
         try {
             Map<String, List<String>> h = conn.getHeaderFields();
@@ -170,7 +180,6 @@ public class Net {
             }
 
             int code = conn.getResponseCode();
-            absorbCookies(cur, conn);
 
             String loc = conn.getHeaderField("Location");
             if (code >= 300 && code < 400 && loc != null && hop < 5) {
@@ -201,6 +210,9 @@ public class Net {
                 is.close();
                 r.body = decode(bos.toByteArray(), r.contentType);
             }
+            // 只有正常响应才吸收 Set-Cookie：会话失效时服务器下发的匿名 cookie
+            // 会把 CookieManager 里有效的会话覆盖掉，这正是"用一会儿就掉线"的来源之一
+            if (!isFailBody(r.body)) absorbCookies(cur, conn);
             conn.disconnect();
             return r;
         }

@@ -135,6 +135,7 @@ public class MainActivity extends Activity {
                 st.put("week1", store.week1());
                 st.put("termLabel", store.termLabel());
                 st.put("loggedOnce", store.loggedOnce());
+                st.put("dead", store.get("dead", "0"));
                 long t = store.lastSync();
                 if (t > 0) {
                     st.put("lastSyncText", new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
@@ -446,6 +447,40 @@ public class MainActivity extends Activity {
         super.onResume();
         // 后台同步过就刷新一下数据，但不改变当前浏览的周次
         runJs("window.reloadState && window.reloadState()");
+        keepAliveAsync();
+    }
+
+    /**
+     * 打开 App 就顺手"焐"一次会话：真正打一次课表页。
+     * 有效 → 清掉失效标记；失效 → 记录标记并让界面亮出"补验证码"的提示条。
+     * 这样掉线是可见的，不会等到用户点同步才发现。
+     */
+    private void keepAliveAsync() {
+        if (!store.loggedOnce()) return;
+        final Store st = store;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Net.EXTRA_COOKIE = st.get("ck", "");
+                    if (!Net.networkAvailable(MainActivity.this)) return;
+                    boolean ok = ZfClient.isLoggedIn();
+                    st.put("dead", ok ? "0" : "1");
+                    if (ok) {
+                        try {
+                            String ck = Net.allCookies();
+                            if (ck != null && ck.length() > 0) {
+                                st.put("ck", ck);
+                                Net.EXTRA_COOKIE = ck;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    runJs("window.reloadState && window.reloadState()");
+                } catch (Throwable ignored) {
+                }
+            }
+        }).start();
     }
 
     @Override

@@ -4,6 +4,7 @@ public class TestRelogin {
             "{\"flag\":2,\"msgContent\":\"登录超时，请重新登录\"}",
             "{\"flag\":2,\"msgContent\":\"请重新登录\"}",
             "{\"flag\":1,\"msgContent\":\"ok\"}",
+            "{\"flag1\":2,\"msgContent\":\"请先登录系统\"}",
             "<html><body>timetable here</body></html>"
         };
         for (String c : cases) {
@@ -18,3 +19,5 @@ public class TestRelogin {
                 + " looksLogin=" + com.jmi.timetable.ZfClient.looksLikeLoginPage(real));
     }
 }
+
+

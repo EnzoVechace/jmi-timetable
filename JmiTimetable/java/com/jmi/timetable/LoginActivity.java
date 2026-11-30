@@ -83,6 +83,9 @@ public class LoginActivity extends Activity {
         js.append("if(p && !p.__mir){p.__mir=1;p.addEventListener('input',mir);}");
         js.append("var b=document.getElementById('btn-login');");
         js.append("if(b && !b.__cap){b.__cap=1;b.addEventListener('click',mir,true);}");
+        // 兜底：每 0.7 秒把两个框的当前值记一遍。回车登录、脚本提交、页面自己清空都能抓到
+        js.append("if(!window.__capTick){window.__capTick=setInterval(mir,700);}");
+        js.append("try{var f=document.getElementById('loginForm');if(f&&!f.__cap){f.__cap=1;f.addEventListener('submit',mir,true);}}catch(e){}");
         js.append("mir();");
         js.append("var rc=document.getElementById('RANDOMCODE');");
         js.append("if(rc && ").append(acc.length() > 0 ? "true" : "false").append("){rc.focus();}");

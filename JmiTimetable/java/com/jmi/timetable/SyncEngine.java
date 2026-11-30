@@ -106,6 +106,7 @@ public class SyncEngine {
                 out.put("ok", false);
                 out.put("needLogin", true);
                 out.put("short", true);
+                st.put("dead", "1");
                 Notifier.notifyNeedLogin(ctx);
                 if (ZfClient.bodySaysRelogin(resp.body)) {
                     out.put("message", "教务系统说「" + ZfClient.snippet(resp.body, 60)
@@ -119,6 +120,7 @@ public class SyncEngine {
             if (ZfClient.looksLikeLoginPage(resp.body)) {
                 out.put("ok", false);
                 out.put("needLogin", true);
+                st.put("dead", "1");
                 Notifier.notifyNeedLogin(ctx);
                 out.put("message", "登录状态已失效，需要重新登录一次");
                 return out;
@@ -130,6 +132,7 @@ public class SyncEngine {
             if (pr.error.equals("NEED_LOGIN")) {
                 out.put("ok", false);
                 out.put("needLogin", true);
+                st.put("dead", "1");
                 Notifier.notifyNeedLogin(ctx);
                 out.put("message", "会话已过期，请重新登录教务系统");
                 return out;
@@ -167,6 +170,16 @@ public class SyncEngine {
             st.setScheduleHash(hash);
             st.setLastSync(System.currentTimeMillis());
             st.setLoggedOnce(true);
+            // 会话确认有效：清掉"失效"标记，并把最新 cookie 存成快照（含 /jsxsd 下的会话 cookie）
+            st.put("dead", "0");
+            try {
+                String ck = Net.allCookies();
+                if (ck != null && ck.length() > 0) {
+                    st.put("ck", ck);
+                    Net.EXTRA_COOKIE = ck;
+                }
+            } catch (Throwable ignored) {
+            }
 
             if (!changes.isEmpty() && st.notifyChange()) {
                 Notifier.notifyChange(ctx, changes);
@@ -319,3 +332,4 @@ public class SyncEngine {
         return String.format(Locale.US, "%02d:%02d", SECTION_START[idx] / 60, SECTION_START[idx] % 60);
     }
 }
+

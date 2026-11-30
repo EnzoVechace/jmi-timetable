@@ -126,6 +126,7 @@
     if (!S.viewWeek) S.viewWeek = currentWeek();
     renderAll();
     bindSettings();
+    refreshLoginHint();
   }
 
   window.refreshFromNative = function () {
@@ -138,6 +139,23 @@
   window.reloadState = function () {
     S.renderedWeek = -1;
     loadState();
+  };
+
+  /** 会话失效提示条：原生探测到掉线就亮出来，不用等用户点同步才发现 */
+  function refreshLoginHint() {
+    var st = S.settings || {};
+    var el = $('loginHint');
+    if (!el) return;
+    var dead = (st.dead === '1' || st.dead === 1 || st.dead === true);
+    if (dead && st.loggedOnce && !S.syncing) el.classList.remove('hidden');
+    else el.classList.add('hidden');
+  }
+
+  window.showLoginHint = function () {
+    var st = S.settings || {};
+    st.dead = '1';
+    S.settings = st;
+    refreshLoginHint();
   };
 
   function applyTheme() {
@@ -155,6 +173,8 @@
       setSyncing(false);
       if (o.needLogin) {
         // 先把原因说清楚（比如教务系统原话），再拉起登录页
+        if (S.settings) S.settings.dead = '1';
+        refreshLoginHint();
         toast(o.message || ((S.settings && S.settings.loggedOnce) ? '登录已失效，请重新登录' : '请先登录教务系统（只需一次）'));
         setTimeout(function () { nativeCall('login'); }, 900);
         return;
@@ -752,6 +772,10 @@
     toast('已按「本周第 ' + n + ' 周」校准');
   };
 
+  $('loginHintBtn').onclick = function () {
+    nativeCall('login');
+  };
+
   $('weekHintBtn').onclick = function () {
     switchTab('mine');
     var inp = $('curWeekInput');
@@ -804,3 +828,5 @@
     });
   });
 })();
+
+
