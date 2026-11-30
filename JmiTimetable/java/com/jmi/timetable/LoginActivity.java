@@ -27,6 +27,10 @@ public class LoginActivity extends Activity {
     /** 本页是不是教务系统返回的 JSON 结果页（登录失败时会出现） */
     private boolean jsonPage = false;
     private String lastJson = "";
+    /** 用户上一次点击/回车提交登录的时间；用来判断"提交后又回到登录页" */
+    private long submittedAt = 0;
+    /** 上一次弹出"被弹回登录页"提示的时间，避免刷屏 */
+    private long lastBounceTip = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -90,11 +94,45 @@ public class LoginActivity extends Activity {
         // 直接把抓到的值推到原生侧：不管这次登录成不成功，账号密码都不会白输
         js.append("if(!window.__capPush){window.__capPush=setInterval(function(){try{Cap.cap(JSON.stringify(window.__cap||{}));}catch(e){}},1500);}");
         js.append("try{var f=document.getElementById('loginForm');if(f&&!f.__cap){f.__cap=1;f.addEventListener('submit',mir,true);}}catch(e){}");
+        // 记录"用户提交了登录"，用来捕捉"提交后被服务器弹回登录页"这种无声失败
+        js.append("try{if(b&&!b.__sub){b.__sub=1;b.addEventListener('click',function(){try{Cap.submitted('click');}catch(e){}},true);}}catch(e){}");
+        js.append("try{var f2=document.getElementById('loginForm');if(f2&&!f2.__sub){f2.__sub=1;f2.addEventListener('submit',function(){try{Cap.submitted('submit');}catch(e){}},true);}}catch(e){}");
+        js.append("try{if(!window.__subKey){window.__subKey=1;document.addEventListener('keydown',function(e){if(e.keyCode===13){try{Cap.submitted('enter');}catch(err){}}},true);}}catch(e){}");
         js.append("mir();");
+        // 把上一次失败原因直接钉在页面顶部：截图就能看到，不用回忆弹窗内容
+        String lastErr = store.get("lgLastErr", "");
+        if (lastErr.length() > 0 && acc.length() >= 0) {
+            js.append("try{")
+                    .append("var o=document.getElementById('__jmiTip');")
+                    .append("if(!o){o=document.createElement('div');o.id='__jmiTip';")
+                    .append("o.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99999;background:#FFE9E6;color:#B42318;"
+                            + "font:13px/1.5 -apple-system,sans-serif;padding:8px 10px;border-bottom:1px solid #F5B5AD;';")
+                    .append("document.body.appendChild(o);}")
+                    .append("o.textContent=").append(JSONObject.quote("上次登录失败：" + lastErr)).append(";")
+                    .append("}catch(e){}");
+        } else {
+            js.append("try{var o=document.getElementById('__jmiTip');if(o)o.parentNode.removeChild(o);}catch(e){}");
+        }
         js.append("var rc=document.getElementById('RANDOMCODE');");
         js.append("if(rc && ").append(acc.length() > 0 ? "true" : "false").append("){rc.focus();}");
         js.append("})();");
         try {
+            web.evaluateJavascript(js.toString(), null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 在登录页顶部钉一条中文提示（截图可见） */
+    private void showTipOnPage(String msg) {
+        try {
+            StringBuilder js = new StringBuilder("(function(){try{");
+            js.append("var o=document.getElementById('__jmiTip');");
+            js.append("if(!o){o=document.createElement('div');o.id='__jmiTip';");
+            js.append("o.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99999;background:#FFE9E6;color:#B42318;"
+                    + "font:13px/1.5 -apple-system,sans-serif;padding:8px 10px;border-bottom:1px solid #F5B5AD;';");
+            js.append("document.body.appendChild(o);}");
+            js.append("o.textContent=").append(JSONObject.quote(msg)).append(";");
+            js.append("}catch(e){}})();");
             web.evaluateJavascript(js.toString(), null);
         } catch (Throwable ignored) {
         }
@@ -121,6 +159,23 @@ public class LoginActivity extends Activity {
                             String body = sep > 0 ? v.substring(sep + 2) : "";
                             if ("1".equals(hasForm)) {
                                 jsonPage = false;
+                                // 用户刚提交过，页面却又回到登录表单 —— 说明这次登录被服务器打回来了
+                                long since = System.currentTimeMillis() - submittedAt;
+                                if (submittedAt > 0 && since > 1800 && since < 90_000L) {
+                                    String b0 = body == null ? "" : body.trim();
+                                    String tip;
+                                    if (b0.contains("验证码")) tip = "登录没成功：验证码不对（已换新验证码，重输这 4 位即可）";
+                                    else if (b0.contains("密码")) tip = "登录没成功：密码不对";
+                                    else if (b0.contains("账号")) tip = "登录没成功：账号不对";
+                                    else tip = "登录没成功：服务器又把你送回登录页（多为验证码或密码不对）";
+                                    if (System.currentTimeMillis() - lastBounceTip > 3000) {
+                                        lastBounceTip = System.currentTimeMillis();
+                                        store.put("lgLastErr", tip);
+                                        lg("提交后被弹回登录页：" + (b0.length() > 0 ? b0.substring(0, Math.min(80, b0.length())) : "无提示文字"));
+                                        toastLater(tip);
+                                        showTipOnPage(tip);
+                                    }
+                                }
                                 return;                 // 还在登录页，等用户输入
                             }
                             String b = body == null ? "" : body.trim();
@@ -179,6 +234,8 @@ public class LoginActivity extends Activity {
             msg = "登录失败：账号、密码或验证码不正确";
         }
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show();
+        store.put("lgLastErr", msg);
+        lg("登录失败（服务器 JSON）：" + s);
 
         // 自动回到登录页：验证码会换一张新的，账号密码已自动填好
         web.postDelayed(new Runnable() {
@@ -249,6 +306,7 @@ public class LoginActivity extends Activity {
         }
         if (ZfClient.looksLikeLoginPage(payload)) {
             lg("WebView 抓到的是登录页（会话没建立）");
+            store.put("lgLastErr", "页面又回到登录页，会话没建立");
             toastLater("还没登录成功：页面又回到了登录页，请重输验证码");
             backToLogin(1200);
             return;
@@ -259,6 +317,7 @@ public class LoginActivity extends Activity {
             String msg = ZfClient.bodySaysRelogin(s)
                     ? "还没登录成功：教务系统说「" + ZfClient.snippet(s, 60) + "」"
                     : "还没登录成功：教务系统返回「" + ZfClient.snippet(s, 60) + "」";
+            store.put("lgLastErr", msg);
             toastLater(msg);
             backToLogin(1600);
             return;
@@ -327,6 +386,12 @@ public class LoginActivity extends Activity {
         }
 
         @android.webkit.JavascriptInterface
+        public void submitted(final String how) {
+            submittedAt = System.currentTimeMillis();
+            lg("用户提交登录（" + how + "）");
+        }
+
+        @android.webkit.JavascriptInterface
         public void page(final String payload) {
             runOnUiThread(new Runnable() {
                 @Override
@@ -369,6 +434,7 @@ public class LoginActivity extends Activity {
                             return;
                         }
                         lg("原生探测失败 p=" + p + " 服务端原话=" + d);
+                        store.put("lgLastErr", "原生探测 p=" + p + " " + d);
                         String msg;
                         if (p == 1) {
                             msg = d.length() > 0
@@ -391,6 +457,7 @@ public class LoginActivity extends Activity {
 
     private void succeed() {
         if (finished) return;
+        store.put("lgLastErr", "");
         finished = true;
         // 保存这次输入的账号密码
         try {
@@ -449,4 +516,5 @@ public class LoginActivity extends Activity {
         super.onDestroy();
     }
 }
+
 
